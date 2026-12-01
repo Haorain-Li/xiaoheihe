@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         小黑盒 · 阅读优化
 // @namespace    local.xiaoheihe.reader
-// @version      1.3.0
-// @description  自定义图片、视频、字号、行距、宽度与信息密度，支持阅读预设、护眼/深色主题，设置自动保存。
+// @version      1.4.0
+// @description  精简导航、每日热帖、自定义图片与排版，适配社区首页、搜索结果和帖子详情。
 // @match        https://www.xiaoheihe.cn/*
 // @match        https://xiaoheihe.cn/*
 // @run-at       document-idle
@@ -12,6 +12,7 @@
 // @grant        GM_unregisterMenuCommand
 // @grant        GM_addValueChangeListener
 // @grant        GM_removeValueChangeListener
+// @grant        unsafeWindow
 // @noframes
 // @homepageURL  https://github.com/Haorain-Li/xiaoheihe
 // @supportURL   https://github.com/Haorain-Li/xiaoheihe/issues
@@ -30,6 +31,7 @@
   document.getElementById(ID)?.remove();
   document.getElementById('xhh-reader-style')?.remove();
   document.getElementById('xhh-reader-media-limit')?.remove();
+  document.getElementById('xhh-reader-bar')?.remove();
   const controller = new AbortController();
   const on = (target, type, callback) => target.addEventListener(type, callback, { signal: controller.signal });
   let disposed = false;
@@ -42,13 +44,14 @@
   let valueListener;
   const menuIDs = [];
   const dirty = new Map();
-  const FEED_PAGES = ':is(#page-bbs-community, #page-topic-link)';
-  const PAGE_SELECTOR = '#page-bbs-community, #page-bbs-link, #page-topic-link';
+  const FEED_PAGES = ':is(#page-bbs-community, #page-topic-link, #page-bbs-list)';
+  const PAGE_SELECTOR = '#page-bbs-community, #page-bbs-link, #page-topic-link, #page-bbs-search, #page-bbs-list';
+  const READING_PAGES = `:is(${PAGE_SELECTOR})`;
 
-  // 选择器取自小黑盒网页 1.2.42（2026-10-14）。不修改站点数据或请求。
+  // 导航、信息流和搜索选择器已核对小黑盒网页 1.2.83。
   const KEY = 'xhh-reader-options-v1';
   const DEFAULTS = Object.freeze({
-    enabled: true, theme: 'paper', font: 18, line: 1.85, width: 820,
+    enabled: true, theme: 'paper', font: 18, line: 1.85, width: 820, cleanNav: true,
     focus: false, fullSummary: false, hideTopics: false, comments: true,
     mediaSizing: true, showImages: true, showVideos: true, imageFit: 'contain',
     cardPadding: 16, summaryLines: 5, thumbSize: 120, thumbCount: 3,
@@ -83,7 +86,7 @@
   function normalize(raw) {
     const value = raw && typeof raw === 'object' ? raw : {};
     const next = { ...DEFAULTS };
-    for (const key of ['enabled', 'focus', 'fullSummary', 'hideTopics', 'comments', 'mediaSizing', 'showImages', 'showVideos']) {
+    for (const key of ['enabled', 'cleanNav', 'focus', 'fullSummary', 'hideTopics', 'comments', 'mediaSizing', 'showImages', 'showVideos']) {
       if (typeof value[key] === 'boolean') next[key] = value[key];
     }
     if (['native', 'paper', 'dark'].includes(value.theme)) next.theme = value.theme;
@@ -108,15 +111,57 @@
     html.xhr-on { --xhr-font:18px; --xhr-line:1.85; --xhr-width:820px; }
     html.xhr-on #app { min-width:0 !important; }
     html.xhr-on #app main:not(.list) { max-width:none !important; }
-    html.xhr-on :is(#page-bbs-community, #page-bbs-link, #page-topic-link) {
+    html.xhr-on ${READING_PAGES} { --xhr-reading-font:system-ui,-apple-system,'PingFang SC','Microsoft YaHei',sans-serif; }
+    html.xhr-on #page-bbs-search { max-width:min(100%, var(--xhr-width)) !important; padding-top:32px !important; }
+    html.xhr-on #page-bbs-search .logo { display:none !important; }
+    html.xhr-on #page-bbs-list :is(.search-wrapper, .search-result__tab-header, .search-result__sub-filter) { min-width:0; }
+    html.xhr-on #page-bbs-list .search-result__link { padding-inline:clamp(4px, 2vw, 16px); }
+    html.xhr-on .bbs-content__content { font-family:var(--xhr-reading-font, system-ui); }
+    html.xhr-on .bbs-content__title { letter-spacing:.015em; }
+    html.xhr-on #page-bbs-link .link-section-title { margin-bottom:.45em; text-wrap:pretty; }
+    html.xhr-on #page-bbs-link :is(.post__content, .image-text__content) { letter-spacing:.012em; }
+    html.xhr-on #page-bbs-link .post__content .com-text + .com-text { margin-top:.6em; }
+    html.xhr-on #page-bbs-link .link-comment { margin-top:12px; }
+    html.xhr-nav #app nav.nav > .nav-content > :is(.nav-icon,.nav-links),
+    html.xhr-nav #app nav.nav .nav-actions > :not(.nav-user,.login-btn),
+    html.xhr-nav #app nav.nav .nav-user-arrow,
+    html.xhr-nav #app nav.nav .nav-user::after { display:none !important; }
+    html.xhr-nav #app nav.nav { padding-inline:clamp(10px,3vw,28px); }
+    html.xhr-nav #app nav.nav .nav-content { max-width:calc(var(--xhr-width) + 316px); }
+    html.xhr-nav #app nav.nav .nav-actions { margin-left:auto; }
+    html.xhr-nav #app nav.nav .nav-actions .nav-user { margin-left:0 !important; }
+    html.xhr-nav #app nav.nav .nav-user-trigger { padding-inline:4px; }
+    #xhh-reader-bar[hidden], #xhh-reader-bar [hidden] { display:none !important; }
+    #xhh-reader-bar { display:flex; align-items:center; gap:8px; min-width:0; flex:1; font:14px/1.45 system-ui,sans-serif; color:#292f2a; }
+    #xhh-reader-bar :is(button,input,select) { font:inherit; color:inherit; }
+    #xhh-reader-bar :is(button,select,.xhh-search-field) { border:1px solid #d6d8d0; background:#f6f7f2; border-radius:8px; padding:6px 9px; }
+    #xhh-reader-bar :is(button,select) { cursor:pointer; white-space:nowrap; }
+    #xhh-reader-bar button:disabled { cursor:wait; opacity:.65; }
+    #xhh-reader-bar :is(button,a,input,select):focus-visible { outline:2px solid #6e96af; outline-offset:2px; }
+    #xhh-reader-bar form { display:flex; gap:5px; min-width:0; max-width:400px; flex:1; }
+    #xhh-reader-bar .xhh-search-field { width:100%; min-width:0; }
+    #xhh-reader-rank { position:absolute; top:calc(100% + 5px); left:max(10px,calc((100% - var(--xhr-width) - 316px) / 2)); width:min(420px,calc(100vw - 20px)); max-height:calc(100dvh - 84px); overflow:auto; box-sizing:border-box; padding:12px; border:1px solid #d6d8d0; border-radius:12px; background:#fbfbf7; box-shadow:0 12px 32px #0002; }
+    #xhh-reader-rank .xhh-rank-tools { display:flex; gap:6px; flex-wrap:wrap; }
+    #xhh-reader-rank .xhh-rank-status { font-size:12px; margin:9px 0 4px; }
+    #xhh-reader-rank ol { list-style:decimal; margin:0; padding-left:24px; }
+    #xhh-reader-rank li { padding:7px 0; border-top:1px solid #8883; }
+    #xhh-reader-rank a { color:inherit; overflow-wrap:anywhere; }
+    #xhh-reader-rank small { display:block; font-size:12px; opacity:.78; }
+    html[data-xhr-theme="dark"] #xhh-reader-bar { color:#e0e6ed; }
+    html[data-xhr-theme="dark"] #xhh-reader-bar :is(button,input,select),
+    html[data-xhr-theme="dark"] #xhh-reader-rank { background:#252d36; border-color:#414a54; }
+    html.xhr-nav[data-xhr-theme="dark"] #app nav.nav {
+      --nav-background:#1e232a; --nav-user-bg:#2d3640; --nav-user-bg-hover:#3b4653;
+    }
+    html.xhr-on ${READING_PAGES} {
       max-width:calc(var(--xhr-width) + 316px) !important;
       width:100% !important; margin-inline:auto !important;
     }
-    html.xhr-on :is(#page-bbs-community, #page-bbs-link, #page-topic-link) > .content > .list {
+    html.xhr-on ${READING_PAGES} > .content > .list {
       max-width:var(--xhr-width) !important; min-width:0 !important;
       flex:1 1 0 !important; border-radius:10px;
     }
-    html.xhr-on :is(#page-bbs-community, #page-bbs-link, #page-topic-link) > .content > .right {
+    html.xhr-on ${READING_PAGES} > .content > .right {
       width:300px !important;
     }
     html.xhr-on #page-topic-link .topic-link__content > .topic-link__main {
@@ -249,10 +294,10 @@
       font-size:calc(var(--xhr-font) - 1px) !important; line-height:var(--xhr-line) !important;
       word-break:normal !important; overflow-wrap:anywhere;
     }
-    html.xhr-on.xhr-focus :is(#page-bbs-community, #page-bbs-link, #page-topic-link) {
+    html.xhr-on.xhr-focus ${READING_PAGES} {
       max-width:var(--xhr-width) !important;
     }
-    html.xhr-on.xhr-focus :is(#page-bbs-community, #page-bbs-link, #page-topic-link) > .content > .right,
+    html.xhr-on.xhr-focus ${READING_PAGES} > .content > .right,
     html.xhr-on.xhr-focus #page-topic-link .topic-link__right,
     html.xhr-on.xhr-focus #page-bbs-link .bbs-link__related-recommend,
     html.xhr-on.xhr-topics ${FEED_PAGES} .bbs-home__topic-list-wrapper {
@@ -269,7 +314,7 @@
     }
     html.xhr-on:not([data-xhr-theme="native"]),
     html.xhr-on:not([data-xhr-theme="native"]) body { background:var(--xhr-bg) !important; }
-    html.xhr-on:not([data-xhr-theme="native"]) :is(#page-bbs-community, #page-bbs-link, #page-topic-link) {
+    html.xhr-on:not([data-xhr-theme="native"]) ${READING_PAGES} {
       color:var(--xhr-text);
       --hb-general-color-text-1:var(--xhr-text); --hb-general-color-text-2:var(--xhr-muted);
       --hb-general-color-text-3:var(--xhr-muted); --hb-general-color-text-5:var(--xhr-link);
@@ -281,7 +326,9 @@
       .cpt-right-side, .search-input .el-input__wrapper, .bbs-link__related-recommend,
       #page-topic-link .topic-link__panel, #page-topic-link .topic-link__header,
       #page-topic-link .topic-link__filter-row, #page-topic-link .topic-aside__topic-indicator,
-      #page-topic-link .topic__aside-miniprogram
+      #page-topic-link .topic__aside-miniprogram, #page-bbs-list .hb-search-result,
+      #page-bbs-list :is(.search-result__tab-header, .search-result__sub-filter),
+      #page-bbs-list .hb-cpt__slide-tab
     ) { background:var(--xhr-surface) !important; }
     html.xhr-on:not([data-xhr-theme="native"]) :is(
       .bbs-content__title, .bbs-content__content, .link-section-title, .link-user__username,
@@ -329,9 +376,12 @@
     html.xhr-on:not([data-xhr-theme="native"]) #page-topic-link :is(.aside-miniprogram__header, .aside-miniprogram__item--name) { color:var(--xhr-text) !important; }
     html.xhr-on:not([data-xhr-theme="native"]) #page-topic-link .hb-cpt__slide-tab.underline .slide-tab-tab__bar { background:var(--xhr-text) !important; }
     html.xhr-on:not([data-xhr-theme="native"]) #page-topic-link .aside-miniprogram__item { background:var(--xhr-soft) !important; }
+    html.xhr-on:not([data-xhr-theme="native"]) #page-bbs-list .slide-tab__tab-item:not(.active) { color:var(--xhr-muted) !important; }
+    html.xhr-on:not([data-xhr-theme="native"]) #page-bbs-list .hb-cpt__slide-tab.underline .slide-tab__tab-item.active { color:var(--xhr-text) !important; }
+    html.xhr-on:not([data-xhr-theme="native"]) #page-bbs-list .hb-cpt__slide-tab.underline .slide-tab-tab__bar { background:var(--xhr-text) !important; }
     @media (max-width:1080px) {
-      html.xhr-on :is(#page-bbs-community, #page-bbs-link, #page-topic-link) { max-width:var(--xhr-width) !important; }
-      html.xhr-on :is(#page-bbs-community, #page-bbs-link, #page-topic-link) > .content > .right { display:none !important; }
+      html.xhr-on ${READING_PAGES} { max-width:var(--xhr-width) !important; }
+      html.xhr-on ${READING_PAGES} > .content > .right { display:none !important; }
       html.xhr-on #page-topic-link .topic-link__right { display:none !important; }
     }
     @media (max-width:600px) {
@@ -349,7 +399,7 @@
   // Shadow DOM 隔离设置面板，避免被站点 CSS 影响。
   const host = document.createElement('div');
   host.id = ID;
-  host.dataset.version = '1.3.0';
+  host.dataset.version = '1.4.0';
   const panel = host.attachShadow({ mode: 'open' });
   const sliders = keys => keys.map(key => {
     const [label, min, max, step, unit] = NUMBERS[key];
@@ -391,6 +441,7 @@
       <section class="settings" id="settings" aria-label="阅读设置" hidden>
         <header><strong>小黑盒 · 阅读优化</strong><button type="button" id="close" aria-label="关闭设置">×</button></header>
         <label>启用阅读优化<input type="checkbox" data-key="enabled"></label>
+        <label>精简顶栏与每日热帖<input type="checkbox" data-key="cleanNav"></label>
         <label>页面主题<select data-key="theme"><option value="native">原站配色</option><option value="paper">护眼纸色</option><option value="dark">深色阅读</option></select></label>
         <div class="presets" aria-label="显示预设"><button type="button" data-preset="compact">紧凑浏览</button><button type="button" data-preset="comfortable">舒适阅读</button><button type="button" data-preset="wide">宽屏展示</button></div>
         <details open><summary>图片与视频</summary>
@@ -416,16 +467,214 @@
   `;
   (document.body || root).append(host);
 
+  const bar = document.createElement('div');
+  bar.id = 'xhh-reader-bar';
+  bar.hidden = true;
+  bar.innerHTML = `
+    <button type="button" data-action="rank" aria-controls="xhh-reader-rank" aria-expanded="false">每日热帖</button>
+    <button type="button" data-action="native-search" hidden>搜索</button>
+    <form role="search" action="/app/search/list" method="get">
+      <input class="xhh-search-field" name="q" type="search" required placeholder="搜索小黑盒" aria-label="搜索小黑盒">
+      <button type="submit">搜索</button>
+    </form>
+    <section id="xhh-reader-rank" aria-label="每日热帖" hidden>
+      <div class="xhh-rank-tools">
+        <select aria-label="时间范围" data-filter="range"><option value="day">今天 · 北京时间</option><option value="recent">近 24 小时</option></select>
+        <select aria-label="热帖排序" data-filter="sort"><option value="hot">综合热度</option><option value="likes">点赞最多</option><option value="comments">评论最多</option></select>
+        <button type="button" data-action="refresh">刷新</button>
+      </div>
+      <p class="xhh-rank-status" role="status"></p>
+      <ol></ol>
+    </section>`;
+  const rankButton = bar.querySelector('[data-action="rank"]');
+  const nativeSearchButton = bar.querySelector('[data-action="native-search"]');
+  const searchForm = bar.querySelector('form');
+  const rankPanel = bar.querySelector('#xhh-reader-rank');
+  const rankRange = bar.querySelector('[data-filter="range"]');
+  const rankSort = bar.querySelector('[data-filter="sort"]');
+  const refreshButton = bar.querySelector('[data-action="refresh"]');
+  const rankStatus = rankPanel.querySelector('[role="status"]');
+  const rankList = rankPanel.querySelector('ol');
+  const rankInterval = 10 * 60_000;
+  const dayLabel = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month:'2-digit', day:'2-digit', hour:'2-digit', minute:'2-digit', hour12:false });
+  let rankPosts = [];
+  let lastRankUpdate = 0;
+  let rankFailure = false;
+  let rankRequest;
+  let rankTimer;
+
+  function nativeSearchInput() {
+    return activeContainer?.querySelector('.search-input input');
+  }
+  function navContent() {
+    return document.querySelector('#app nav.nav > .nav-content');
+  }
+  function updateBar(active) {
+    const nav = active && options.cleanNav ? navContent() : null;
+    root.classList.toggle('xhr-nav', Boolean(nav));
+    if (!nav) {
+      setRankOpen(false);
+      bar.remove();
+      return;
+    }
+    if (bar.parentElement !== nav) nav.prepend(bar);
+    bar.hidden = false;
+    const hasNativeSearch = Boolean(nativeSearchInput());
+    searchForm.hidden = hasNativeSearch;
+    nativeSearchButton.hidden = !hasNativeSearch;
+  }
+
+  function getSiteFeed(frame) {
+    // 只读原站公开信息流已加载的查询，沿用站点的翻页行为。
+    const pageWindow = typeof unsafeWindow === 'undefined' ? window : unsafeWindow;
+    const siteDocument = pageWindow.document.getElementById(frame.id)?.contentWindow?.document;
+    return siteDocument?.getElementById('app')?.__vue_app__?._context.provides.VUE_QUERY_CLIENT
+      ?.getQueryCache().find({ queryKey:['bbsCommunityFeeds'], exact:true });
+  }
+  async function fetchRankPosts(signal) {
+    const frame = document.createElement('iframe');
+    frame.id = 'xhh-reader-rank-source';
+    frame.hidden = true;
+    frame.tabIndex = -1;
+    frame.setAttribute('aria-hidden', 'true');
+    frame.title = '小黑盒热帖数据';
+    frame.src = '/app/bbs/home';
+    document.body.append(frame);
+    const stop = new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once:true });
+    });
+    try {
+      let feed = getSiteFeed(frame);
+      while (!feed?.state.data?.pages?.length) {
+        if (feed?.state.status === 'error') throw new Error('社区信息流读取失败');
+        await Promise.race([stop, new Promise(resolve => setTimeout(resolve, 250))]);
+        feed = getSiteFeed(frame);
+      }
+      for (let index = feed.state.data.pages.length; index < 3; index++) {
+        if (!feed.state.data.pages.at(-1)?.links?.length) break;
+        try { await Promise.race([stop, feed.fetch(undefined, { meta:{ fetchMore:{ direction:'forward' } } })]); }
+        catch (error) { if (signal.aborted) throw error; break; }
+      }
+      const pages = feed.state.data.pages;
+      if (!pages.some(page => Array.isArray(page?.links))) throw new Error('社区信息流暂不可用');
+      return pages.flatMap(page => Array.isArray(page?.links) ? page.links : []);
+    } finally { frame.remove(); }
+  }
+  function count(value) {
+    const numeric = Number(value);
+    return Number.isFinite(numeric) && numeric > 0 ? Math.floor(numeric) : 0;
+  }
+  function normalizeRankPosts(posts) {
+    const byId = new Map();
+    for (const post of posts) {
+      const id = String(post?.linkid ?? '');
+      const title = typeof post?.title === 'string' ? post.title.trim() : '';
+      const published = Number(post?.create_at) * 1000;
+      if (!/^\d{1,20}$/.test(id) || !title || !Number.isFinite(published) || post.content_type === 18 || byId.has(id)) continue;
+      byId.set(id, { id, title, published, likes:count(post.link_award_num), comments:count(post.comment_num) });
+    }
+    return [...byId.values()];
+  }
+  function renderRank() {
+    const now = Date.now();
+    const day = 86_400_000;
+    const zoneOffset = 8 * 3_600_000;
+    const today = Math.floor((now + zoneOffset) / day) * day - zoneOffset;
+    const earliest = rankRange.value === 'recent' ? now - day : today;
+    const score = post => rankSort.value === 'likes' ? post.likes : rankSort.value === 'comments' ? post.comments : post.likes + 2 * post.comments;
+    const ranked = rankPosts.filter(post => post.published >= earliest && post.published <= now)
+      .sort((a, b) => score(b) - score(a) || b.published - a.published).slice(0, 10);
+    const focusedUrl = rankList.contains(document.activeElement) ? document.activeElement.getAttribute('href') : null;
+    rankList.replaceChildren(...ranked.map(post => {
+      const row = document.createElement('li');
+      const link = document.createElement('a');
+      link.href = `/app/bbs/link/${post.id}`;
+      link.textContent = post.title;
+      const detail = document.createElement('small');
+      detail.textContent = `${post.likes} 赞 · ${post.comments} 评论`;
+      row.append(link, detail);
+      return row;
+    }));
+    if (focusedUrl) [...rankList.querySelectorAll('a')].find(link => link.getAttribute('href') === focusedUrl)?.focus({preventScroll:true});
+    const updated = lastRankUpdate ? ` · ${dayLabel.format(lastRankUpdate)} 更新` : '';
+    const empty = lastRankUpdate && !ranked.length ? ' · 暂无符合条件的帖子' : '';
+    const activity = rankRequest ? ' · 刷新中…' : rankFailure ? ' · 读取失败，可重试' : '';
+    rankStatus.textContent = `社区首页信息流${updated}${empty}${activity}`;
+  }
+  function scheduleRankRefresh() {
+    clearTimeout(rankTimer);
+    if (rankPanel.hidden || document.hidden || document.visibilityState === 'prerender') return;
+    const untilMidnight = 86_400_000 - (Date.now() + 8 * 3_600_000) % 86_400_000;
+    rankTimer = setTimeout(() => { if (!document.hidden) refreshRank(); }, Math.min(rankInterval, untilMidnight));
+  }
+  async function refreshRank() {
+    if (rankRequest || rankPanel.hidden || disposed) return;
+    const request = new AbortController();
+    rankRequest = request;
+    const timeout = setTimeout(() => request.abort(), 15_000);
+    rankFailure = false;
+    refreshButton.disabled = true;
+    renderRank();
+    try {
+      const posts = await fetchRankPosts(request.signal);
+      if (rankRequest !== request) return;
+      rankPosts = normalizeRankPosts(posts);
+      lastRankUpdate = Date.now();
+    } catch {
+      rankFailure = rankRequest === request;
+    } finally {
+      clearTimeout(timeout);
+      if (rankRequest === request) {
+        rankRequest = undefined;
+        refreshButton.disabled = false;
+        renderRank();
+        scheduleRankRefresh();
+      }
+    }
+  }
+  function setRankOpen(open) {
+    if (open === !rankPanel.hidden) return;
+    rankPanel.hidden = !open;
+    rankButton.setAttribute('aria-expanded', String(open));
+    if (open) {
+      renderRank();
+      if (!lastRankUpdate || Date.now() - lastRankUpdate >= rankInterval) refreshRank();
+      else scheduleRankRefresh();
+    } else {
+      clearTimeout(rankTimer);
+      const request = rankRequest;
+      rankRequest = undefined;
+      request?.abort();
+      refreshButton.disabled = false;
+    }
+  }
+  on(rankButton, 'click', () => setRankOpen(rankPanel.hidden));
+  on(refreshButton, 'click', refreshRank);
+  on(rankRange, 'change', renderRank);
+  on(rankSort, 'change', renderRank);
+  on(nativeSearchButton, 'click', () => { setRankOpen(false); nativeSearchInput()?.focus(); });
+  on(searchForm, 'submit', event => {
+    const field = searchForm.elements.q;
+    field.value = field.value.trim();
+    if (!field.value) { event.preventDefault(); field.focus(); }
+  });
+  on(document, 'pointerdown', event => { if (!bar.contains(event.target)) setRankOpen(false); });
+  on(bar, 'keydown', event => {
+    if (event.key === 'Escape' && !rankPanel.hidden) { setRankOpen(false); rankButton.focus(); }
+  });
+
   function readingContainerID() {
     const path = location.pathname;
     if (/^\/(?:app\/)?bbs\/home\/?$/.test(path)) return 'page-bbs-community';
     if (/^\/(?:app\/)?bbs\/link\/[^/]+\/?$/.test(path)) return 'page-bbs-link';
     if (/^\/(?:app\/)?topic\/link\/[^/]+\/?$/.test(path)) return 'page-topic-link';
+    if (/^\/app\/search\/list\/?$/.test(path)) return 'page-bbs-list';
+    if (/^\/app\/search\/?$/.test(path)) return 'page-bbs-search';
     return null;
   }
   function isReadingPage() { return readingContainerID() !== null; }
   const cssName = key => `--xhr-${key.replace(/[A-Z]/g, letter => `-${letter.toLowerCase()}`)}`;
-  const ownedClasses = ['xhr-on', 'xhr-focus', 'xhr-full', 'xhr-topics', 'xhr-comments', 'xhr-media', 'xhr-no-images', 'xhr-no-videos'];
+  const ownedClasses = ['xhr-on', 'xhr-nav', 'xhr-focus', 'xhr-full', 'xhr-topics', 'xhr-comments', 'xhr-media', 'xhr-no-images', 'xhr-no-videos'];
   const ownedProperties = [...Object.keys(NUMBERS).map(cssName), '--xhr-image-fit'];
   function clearRoot(element) {
     element.classList.remove(...ownedClasses);
@@ -445,8 +694,8 @@
   function apply() {
     if (disposed || suspended) return;
     mount();
-    const route = isReadingPage();
-    activeContainer = route ? document.getElementById(readingContainerID()) : null;
+    const containerID = readingContainerID();
+    activeContainer = containerID ? document.getElementById(containerID) : null;
     // 类名失配或页面尚未挂载时，不向未知页面套用布局。
     const active = options.enabled && Boolean(activeContainer);
     root.classList.toggle('xhr-on', active);
@@ -467,7 +716,8 @@
       root.removeAttribute('data-xhr-theme');
       for (const name of ownedProperties) root.style.removeProperty(name);
     }
-    host.style.display = route ? 'block' : 'none';
+    host.style.display = containerID ? 'block' : 'none';
+    updateBar(active);
     updateHint();
   }
   function syncControls() {
@@ -590,6 +840,7 @@
   const observer = new MutationObserver(records => {
     if (suspended || disposed) return;
     if (lastURL !== location.href || !host.isConnected || !style.isConnected || !mediaLimitStyle.isConnected ||
+        (options.enabled && activeContainer && options.cleanNav && ((navContent() || null) !== bar.parentElement || (bar.isConnected && searchForm.hidden !== Boolean(nativeSearchInput())))) ||
         host.parentNode !== document.body || (activeContainer && !activeContainer.isConnected)) {
       scheduleApply(); return;
     }
@@ -613,6 +864,11 @@
     suspended = false;
     try { receiveStored(readStored()); } catch { /* 保留当前设置。 */ }
     save(); startObserver(); apply(); startPolling();
+    if (!rankPanel.hidden && !document.hidden) {
+      renderRank();
+      if (!lastRankUpdate || Date.now() - lastRankUpdate >= rankInterval) refreshRank();
+      else scheduleRankRefresh();
+    }
   }
   function dispose() {
     if (disposed) return;
@@ -626,7 +882,8 @@
     if (typeof GM_unregisterMenuCommand === 'function') {
       for (const id of menuIDs) { try { GM_unregisterMenuCommand(id); } catch { /* 继续清理。 */ } }
     }
-    clearRoot(root); host.remove(); style.remove(); mediaLimitStyle.remove();
+    setRankOpen(false);
+    clearRoot(root); host.remove(); bar.remove(); style.remove(); mediaLimitStyle.remove();
   }
   on(document, DISPOSE, dispose);
   on(window, 'popstate', scheduleApply);
@@ -634,13 +891,14 @@
   on(window, 'pageshow', resume);
   on(window, 'pagehide', event => {
     save();
+    setRankOpen(false);
     if (!event.persisted) { dispose(); return; }
     suspended = true;
     observer.disconnect(); clearTimeout(routeTimer); routeTimer = undefined;
     clearTimeout(pollTimer); pollTimer = undefined;
   });
   on(document, 'visibilitychange', () => {
-    if (document.hidden) { save(); clearTimeout(pollTimer); pollTimer = undefined; }
+    if (document.hidden) { save(); clearTimeout(pollTimer); clearTimeout(rankTimer); pollTimer = undefined; }
     else resume();
   });
   on(window, 'focus', () => { if (!document.hidden && !suspended) resume(); });

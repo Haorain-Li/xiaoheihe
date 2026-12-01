@@ -12,6 +12,20 @@ const css = process.env.XHH_REFERENCE_CSS_DIR ? fixtureCSS + '\n' +
   ['index.css', 'index-Bihp8hbO.css', 'index-BQE5Tmp4.css', 'index-DBcvV3KQ.css', 'index-ChemEL1Y.css', 'index-CEV-W59j.css', 'index-vFYRmlki.css', 'index-D2QWFmGt.css']
     .map(name => fs.readFileSync(path.join(process.env.XHH_REFERENCE_CSS_DIR, name), 'utf8')).join('\n') : fixtureCSS;
 const text = '这是一段用于验证阅读排版的社区内容。长时间阅读时，合适的字号与行距可以让段落更清晰。English words should wrap normally and URLs can break safely. '.repeat(3);
+const nav = '<nav class="nav"><div class="nav-content"><a class="nav-icon" href="/">Logo</a><div class="nav-links">原导航</div><div class="nav-actions"><button class="publish-btn">发布</button><button class="nav-user">头像</button></div></div></nav>';
+const searchFixture = () => `<!doctype html><html><head><style>${css}</style></head><body><div id="app">${nav}<main id="page-bbs-list"><div class="search-wrapper"><label class="search-input">原生搜索<input></label></div><div class="content"><div class="list"><div class="hb-search-result"><button class="search-result__tab-header">内容</button><article class="hb-cpt__bbs-content"><div class="bbs-content__content">搜索到的帖子</div>${feedMedia()}</article></div></div><aside class="right">侧栏</aside></div></main></div></body></html>`;
+function mockRankFeed() {
+  if (top === self) return;
+  const now = Date.UTC(2026, 11, 1, 8) / 1000;
+  const a = { linkid:1, title:'点赞高', create_at:now - 180, link_award_num:90, comment_num:2 };
+  const b = { linkid:2, title:'评论高', create_at:now - 300, link_award_num:5, comment_num:55 };
+  const older = { linkid:3, title:'昨日热门', create_at:now - 18 * 3600, link_award_num:990 };
+  const future = { linkid:4, title:'未来帖子', create_at:now + 3600, link_award_num:9999 };
+  const query = { state:{ status:'success', data:{ pages:[{ links:[a, older, future] }] } }, fetch:async () => {
+    query.state.data.pages.push({ links:query.state.data.pages.length === 1 ? [a, b] : [] });
+  } };
+  document.getElementById('app').__vue_app__ = { _context:{ provides:{ VUE_QUERY_CLIENT:{ getQueryCache:() => ({ find:() => query }) } } } };
+}
 const svgImage = (width, height) => 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="' + height + '"><rect width="100%" height="100%" fill="#87a9b8"/><circle cx="50%" cy="50%" r="25%" fill="#f2dba8"/></svg>');
 const feedMedia = () => '<div class="bbs-content__imgs-wrapper" style="height:420px">' + Array.from({length:6},(_,i)=>'<div class="bbs-content__image hb-cpt__image" style="left:'+(i*205)+'px;top:0;width:200px;height:200px"><img class="hb-cpt__image-elem" src="'+svgImage(640,480)+'"></div>').join('') + '<span class="bbs-content__image-cnt">6张</span></div><div class="bbs-content__video_wrapper" style="width:700px;height:400px"><img class="bbs-content__video-cover" src="'+svgImage(1600,900)+'"></div>';
 const postMedia = () => '<div class="com-img"><div class="hb-cpt__image" style="width:760px;height:1520px"><img id="portrait" class="hb-cpt__image-elem" src="'+svgImage(1000,2000)+'"></div></div><div class="img"><img id="landscape" src="'+svgImage(1600,900)+'"></div><img id="emoji" class="hb-emoji" width="18" height="18" src="'+svgImage(18,18)+'"><video id="post-video" width="800" height="450"></video>';
@@ -39,6 +53,11 @@ const topicFixture = () => `<!doctype html><html><head><meta charset="utf-8"><me
       const request = route.request();
       if (request.isNavigationRequest()) {
         const pathname = new URL(request.url()).pathname;
+        if (pathname === '/app/search/list') return route.fulfill({ contentType:'text/html; charset=utf-8', body:searchFixture() });
+        if (pathname === '/app/bbs/home') {
+          const body = fixture(false).replace('</body>', `<script>(${mockRankFeed.toString()})();</script></body>`);
+          return route.fulfill({ contentType:'text/html; charset=utf-8', body });
+        }
         const body = /^\/(?:app\/)?topic\/link\//.test(pathname) ? topicFixture() : fixture(/^\/(?:app\/)?bbs\/link\//.test(pathname));
         return route.fulfill({ contentType: 'text/html; charset=utf-8', body });
       }
@@ -388,6 +407,45 @@ const topicFixture = () => `<!doctype html><html><head><meta charset="utf-8"><me
     await fallback.locator('#xhh-reader-tools [data-key="theme"]').selectOption('dark');
     await fallback.waitForFunction(() => { try { return JSON.parse(localStorage.getItem('xhh-reader-options-v1')).theme === 'dark'; } catch { return false; } });
     await fallback.close();
+    // 搜索结果继续使用站点搜索框。热榜取信息流，按北京时间过滤并复用站点翻页。
+    const searchPage = await context.newPage();
+    searchPage.on('pageerror', error => errors.push(error.message));
+    await searchPage.goto('https://www.xiaoheihe.cn/app/search/list?q=steam');
+    await searchPage.evaluate(() => {
+      Date.now = () => Date.UTC(2026, 11, 1, 8);
+      Object.defineProperty(document, 'hidden', {value:false, configurable:true});
+      const nativeTimeout = window.setTimeout;
+      window.setTimeout = (callback, delay, ...args) => {
+        if (delay === 600_000) window.__refreshRank = callback;
+        return nativeTimeout(callback, delay, ...args);
+      };
+    });
+    await searchPage.addScriptTag({ content:userscript });
+    assert.equal(await searchPage.locator('.nav-links').isVisible(), false);
+    assert.equal(await searchPage.locator('.publish-btn').isVisible(), false);
+    assert.equal(await searchPage.locator('.nav-user').isVisible(), true);
+    await searchPage.locator('#xhh-reader-bar [data-action="native-search"]').click();
+    assert.equal(await searchPage.locator('.search-wrapper input').evaluate(el => el === document.activeElement), true);
+    assert.equal(await searchPage.locator('.bbs-content__image').first().evaluate(el => el.getBoundingClientRect().width), 120);
+    await searchPage.locator('#xhh-reader-bar [data-action="rank"]').click();
+    const rank = searchPage.locator('#xhh-reader-rank');
+    await rank.getByText('评论高').waitFor({timeout:17_000}).catch(async error => {
+      throw new Error(`${await rank.textContent()} | ${errors.join(', ')} | ${error.message}`);
+    });
+    assert.deepEqual(await rank.locator('li a').allTextContents(), ['评论高', '点赞高']);
+    assert.equal(await searchPage.locator('#xhh-reader-rank-source').count(), 0);
+    await rank.locator('[data-filter="sort"]').selectOption('likes');
+    assert.deepEqual(await rank.locator('li a').allTextContents(), ['点赞高', '评论高']);
+    await rank.locator('[data-filter="range"]').selectOption('recent');
+    assert.deepEqual(await rank.locator('li a').allTextContents(), ['昨日热门', '点赞高', '评论高']);
+    await searchPage.evaluate(() => window.__refreshRank());
+    await searchPage.locator('#xhh-reader-rank-source').waitFor({state:'attached'});
+    await searchPage.locator('#xhh-reader-rank-source').waitFor({state:'detached'});
+    assert.equal(new URL(searchPage.url()).searchParams.get('q'), 'steam');
+    await rank.locator('[data-filter="sort"]').focus();
+    await searchPage.keyboard.press('Escape');
+    assert.equal(await rank.isVisible(), false);
+    await searchPage.close();
     assert.deepEqual(errors, []);
     console.log('PASS: community layout/media/themes/filter/sorter, home-topic-post transitions, topic lazy mount, media sizing/count/aspect ratio, presets, numeric inputs, preferences, responsive layout, cleanup, storage failures, cross-tab sync, bfcache and iframe isolation.');
     await context.close();
